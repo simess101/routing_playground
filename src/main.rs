@@ -103,7 +103,7 @@ fn build_toy_graph() -> Graph {
     //Rough example edges with arbitrary numbers:
     //
     // A -- B -- C
-    //   \  |
+    //   \  |    |
     //    \ D -- E
 
     let residential = RoadType::Residential;
@@ -231,6 +231,31 @@ fn dijkstra(
     Some((dist[goal], path))
 }
 
+/// Compute the total cost of a specific path (sequence of node ids),
+/// using the same cost function as in dijkstra.
+/// 
+/// Panics if any step in the path doesn't correspond to a direct edge
+/// (which is fine for the toy sized city)
+fn path_cost(graph: &Graph, path: &[usize], alpha: f64, beta: f64) -> f64 {
+    let mut total = 0.0;
+
+    for window in path.windows(2){
+        let u = window[0];
+        let v = window[1];
+
+        // Find the edge from u to v
+        let edge = graph.adjacency[u].iter().find(|e| e.to == v).unwrap_or_else(|| {
+            panic!(
+                "No edge from {} ({}) to {} ({})",
+                u, graph.nodes[u].name, v, graph.nodes[v].name
+            )
+        });
+        total += edge_cost(edge, alpha, beta);
+    }
+
+    total
+}
+
 fn main() {
     let graph = build_toy_graph();
 
@@ -291,4 +316,13 @@ fn main() {
             println!(" No path found.")
         }
     }
+    let path_main = [0usize, 1, 2]; //A->B->C
+    let path_size = [0usize, 3, 1, 2]; //A->D->B->C
+
+    let cost_main = path_cost(&graph, &path_main, alpha, beta);
+    let cost_size = path_cost(&graph, &path_size, alpha, beta);
+
+    println!("\nManual path comparison (same alpha and beta):");
+    println!(" Path A->B->C cost: {:.2} s", cost_main);
+    println!(" Path A->D->B->C cost: {:.2} s", cost_size);
 }
