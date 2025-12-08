@@ -1,3 +1,5 @@
+use core::f64;
+
 #[derive(Debug, Clone, Copy)]
 enum RoadType{
     Highway,
@@ -41,7 +43,9 @@ struct Graph {
 
 impl Graph{
     fn new(nodes: Vec<Intersection>) -> Self {
-        let adjacency = vec![Vec::new(); nodes.len()];
+        let adjacency: Vec<Vec<Edge>> = (0..nodes.len())
+    .map(|_| Vec::new())
+    .collect();
         Graph { nodes, adjacency }
     }
 
@@ -57,11 +61,234 @@ impl Graph{
 
         let edge_back = Edge {
             to: from,
-            
-        }
+            length_m,
+            speed_mps,
+            num_lights,
+            road_type,
+        };
+
+        self.adjacency[from].push(edge_forward);
+        self.adjacency[to].push(edge_back);
     }
 }
 
+/// Compute the cost of traversing an edge given alpha and beta.
+/// 
+/// Units:
+/// length_m in meters
+/// speed_mps in meters per second
+/// time is in seconds
+/// alpha: extra seconds per light
+/// beta: extra seconds per unit of road_type.penalty()
+
+fn edge_cost(edge: &Edge, alpha: f64, beta: f64) -> f64{
+    let time_seconds = edge.length_m / edge.speed_mps;
+
+    let light_penalty = alpha * (edge.num_lights as f64);
+    let road_penalty = beta * edge.road_type.penalty();
+
+    time_seconds + light_penalty + road_penalty
+}
+
+/// Build a tiny toy city graph
+/// TODO: Scale up later
+fn build_toy_graph() -> Graph {
+    // For now, just 5 intersections; Goal is to expand to min 25 named ones.
+    let names = ["A", "B", "C", "D", "E"];
+
+    let nodes: Vec<Intersection> = names.iter().enumerate().map(|(id, &name)| Intersection {id, name}).collect();
+
+    let mut g = Graph::new(nodes);
+
+    //Rough example edges with arbitrary numbers:
+    //
+    // A -- B -- C
+    //   \  |
+    //    \ D -- E
+
+    let residential = RoadType::Residential;
+    let main = RoadType::Main;
+
+    // A-B: main road, longer, faster, a couple of lights
+    g.add_undirected_edge(
+        0, 
+        1, 
+        1500.0, 
+        15.0, 
+        3, 
+        main,
+    );
+
+    // B-C: main road
+    g.add_undirected_edge(1, 2, 1000.0, 13.0, 2, main);
+
+    // A-D: residential side street, shorter, slower, fewer lights
+    g.add_undirected_edge(0, 3, 900.0, 10.0, 1, residential);
+
+    // D-B: residential connection
+    g.add_undirected_edge(3, 1, 700.0, 10.0, 1, residential);
+
+    // D-E: residential
+    g.add_undirected_edge(3, 4, 800.0, 9.0, 0, residential);
+
+    // C-E: main road
+    g.add_undirected_edge(2, 4, 1200.0, 14.0, 2, main);
+
+    g
+}
+
+///Dijkstra's algorithm using edge_cost() as the weight function
+/// 
+/// Returns:
+/// - Some((total_cost, path_of_node_ids)) if a path that 'start' to 'goal' exists
+/// - None if no path exists
+/// 
+/// Complexity: O(n^2) which is totally fine for 25 nodes but needs to change for larger implementation
+fn dijkstra(
+    graph: &Graph,
+    start: usize,
+    goal: usize,
+    alpha: f64,
+    beta: f64,
+) -> Option<(f64, Vec<usize>)> {
+    let n = graph.nodes.len();
+
+    // Best Known distance from start to each node
+    let mut dist = vec![f64::INFINITY; n];
+
+    // Whether we've "finalized" the best path to this node
+    let mut visited = vec![false; n];
+
+    // To reconstruct the path, map where we came from
+    let mut prev: Vec<Option<usize>> = vec![None; n];
+
+    dist[start] = 0.0;
+
+    // Repeat up to n times
+    for _ in 0..n {
+        // find the unvisited node with the smallest dist.
+        let mut u: Option<usize> = None;
+        let mut best_dist = f64::INFINITY;
+
+        for i in 0..n {
+            if !visited[i] && dist[i] < best_dist {
+                best_dist = dist[i];
+                u = Some(i);
+            }
+        }
+
+        let u = match u{
+            Some(index) => index,
+            None => break, // No more reachable unvisited nodes
+        };
+
+        if u == goal {
+            // When we've reached the goal with the smallest possible cost
+            break;
+        }
+
+        visited[u] = true;
+
+        // Relax all outgoing edges from u
+        for edge in &graph.adjacency[u]{
+            let v = edge.to;
+            if visited[v]{
+                continue;
+            }
+
+            let w = edge_cost(edge, alpha, beta);
+            let new_dist = dist[u] + w;
+
+            if new_dist < dist[v]{
+                dist[v] = new_dist;
+                prev[v] = Some(u);
+            }
+        }
+    }
+
+    if dist[goal] == f64::INFINITY {
+        // goal is unreachable
+        return None;
+    }
+
+    // Reconstruct path from goal back to start using 'prev'
+    let mut path = Vec::new();
+    let mut cur = goal;
+
+    while cur != start {
+        path.push(cur);
+        if let Some(p) = prev[cur]{
+            cur = p;
+        } else {
+            // No predecessor -> no path (this shouldn't normally happen)
+            return None;
+        }
+    }
+
+    path.push(start);
+    path.reverse();
+
+    Some((dist[goal], path))
+}
+
 fn main() {
-    println!("Hello, world!");
+    let graph = build_toy_graph();
+
+    // Example tuning; if you hate lights moderately and main roads a lot.
+    let alpha = 5.0; // 5 seconds penalty per light
+    let beta = 3.0; // 3 seconds per unit road_type.penalty()
+
+    println!("Intersections:");
+    for node in &graph.nodes {
+        println!("  {}: {}", node.id, node.name);
+    }
+
+    println!("\nEdges with costs (from each intersection):");
+    for (from, edges) in graph.adjacency.iter().enumerate() {
+        let from_name = graph.nodes[from].name;
+        for edge in edges {
+            let to_name = graph.nodes[edge.to].name;
+            let cost = edge_cost(edge, alpha, beta);
+            println!(
+                "{} -> {} | length = {:.0} m, speed = {:.1} m/s, lights = {}, road = {:.?}, cost = {:.2} s",
+                from_name,
+                to_name,
+                edge.length_m,
+                edge.speed_mps,
+                edge.num_lights,
+                edge.road_type,
+                cost
+            );
+        }
+    }
+
+    // testing the best route algo: from A(0) to C(2)
+    let start = 0; //A
+    let goal = 2; //C
+
+    println!(
+        "\nDijkstra from {} to {} (alpha = {}, beta {}):",
+        graph.nodes[start].name,
+        graph.nodes[goal].name,
+        alpha,
+        beta
+    );
+
+    match dijkstra(&graph, start, goal, alpha, beta){
+        Some((total_cost, path)) => {
+            // Convert node ids to intersection names
+            print!(" Path: ");
+            for (i, node_id) in path.iter().enumerate() {
+                if i > 0 {
+                    print!(" -> ");
+                }
+                print!("{}", graph.nodes[*node_id].name);
+            }
+            println!();
+            println!(" Total cost: {:.2} s", total_cost);
+        }
+        None => {
+            println!(" No path found.")
+        }
+    }
 }
