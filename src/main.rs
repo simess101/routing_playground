@@ -1,4 +1,6 @@
 use core::f64;
+use std::collections::HashSet;
+use std::fs;
 
 #[derive(Debug, Clone, Copy)]
 enum RoadType{
@@ -135,6 +137,76 @@ fn build_toy_graph() -> Graph {
     g.add_undirected_edge(2, 4, 1200.0, 14.0, 2, main);
 
     g
+}
+
+/// Build a set of undirected edges that belong to the given path
+/// 
+/// For a path [0, 3, 1, 2], this returns the set {(0,3), (1,3), (1,2)}
+/// normalized so that (a,b) always has a <= b
+fn path_edge_set(path: &[usize]) -> HashSet<(usize, usize)> {
+    let mut set = HashSet::new();
+    for window in path.windows(2){
+        let u = window[0];
+        let v = window[1];
+        let key = if u < v {(u,v)} else {(v,u)};
+        set.insert(key);
+    }
+    set
+}
+
+/// Write the graph to a Graphviz DOT file, highlighting the given path
+/// 
+/// - 'filename': e.g. "graph.dot"
+/// - 'path': sequence of node IDs along the chosen route
+fn write_graphviz(graph: &Graph, path: &[usize], filename: &str){
+    let mut dot = String::new();
+
+    // Undirected graph
+    dot.push_str("graph G {\n");
+    dot.push_str(" layout=neato;\n");
+    dot.push_str(" overlap=false;\n");
+    dot.push_str(" splines=true;\n");
+    dot.push_str(" node [shape=circle, fontsize=12];\n");
+
+    // add nodes with labels = intersection names
+    for node in &graph.nodes{
+        dot.push_str(&format!(" {} [label=\"{}\"];\n", node.id, node.name));
+    }
+
+    // Build set of path edges for highlighting
+    let path_edges = path_edge_set(path);
+
+    // Add edges. Since the graph is undirected and adjacency has both directions,
+    // only output each edge once (from < to)
+    for (from, edges) in graph.adjacency.iter().enumerate(){
+        for edge in edges {
+            let to = edge.to;
+            if from >= to{
+                continue; //skip to avoid duplicates
+            }
+
+            let key = if from < to {(from, to)} else {(to, from)};
+            let on_path = path_edges.contains(&key);
+
+            if on_path {
+                // Highlight chosen route
+                dot.push_str(&format!(
+                    " {} -- {} [color=\"red\", penwidth=3.0];\n",
+                    from, to
+                ));
+            } else {
+                // Dimmer style for non-route roads
+                dot.push_str(&format!(
+                    " {} -- {} [color=\"gray\", style=\"dashed\"];\n",
+                    from, to
+                ));
+            }
+        }
+    }    
+    dot.push_str("}\n");
+
+    fs::write(filename, dot).expect("Faileds to write DOT file");
+    println!("Wrote Graphviz DOT file to {}", filename);
 }
 
 ///Dijkstra's algorithm using edge_cost() as the weight function
@@ -325,4 +397,39 @@ fn main() {
     println!("\nManual path comparison (same alpha and beta):");
     println!(" Path A->B->C cost: {:.2} s", cost_main);
     println!(" Path A->D->B->C cost: {:.2} s", cost_size);
+
+    // After Dijkstra:
+    println!(
+        "\nDijkstra from {} to {} (alpha = {}, beta {})",
+        graph.nodes[start].name,
+        graph.nodes[goal].name,
+        alpha,
+        beta
+    );
+
+    let mut found_path: Option<Vec<usize>> = None;
+
+    match dijkstra(&graph, start, goal, alpha, beta) {
+        Some((total_cost, path)) => {
+            print!(" Path: ");
+            for (i, node_id) in path.iter().enumerate() {
+                if i > 0 {
+                    print!(" -> ");
+                }
+                print!("{}", graph.nodes[*node_id].name);
+            }
+            println!();
+            println!(" Total cost: {:.2} s", total_cost);
+
+            found_path = Some(path);
+        }
+        None => {
+            println!(" No path found.");
+        }
+    }
+
+    // If we found a path, export a DOT file highlighting it.
+    if let Some(path) = found_path {
+        write_graphviz(&graph, &path, "graph.dot");
+    }
 }
