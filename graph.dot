@@ -3,11 +3,11 @@ graph G {
  overlap=false;
  splines=true;
  node [shape=circle, fontsize=12];
- 0 [label="A"];
- 1 [label="B"];
- 2 [label="C"];
- 3 [label="D"];
- 4 [label="E"];
+  0 [label="A", pos="0,0!"];
+  1 [label="B", pos="2,1!"];
+  2 [label="C", pos="4,0!"];
+  3 [label="D", pos="2,3!"];
+  4 [label="E", pos="4,3!"];
  0 -- 1 [color="red", penwidth=3.0];
  0 -- 3 [color="gray", style="dashed"];
  1 -- 2 [color="red", penwidth=3.0];
